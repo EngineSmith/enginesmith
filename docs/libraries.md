@@ -155,11 +155,14 @@ FP8 and FP4 format support must be checked on the actual architecture and toolki
 
 ## Alibaba PPU (`linux-ppu`)
 
-Prerequisite support only: no built-in reference and no model or device performance validation. The PPU SDK
-presents the accelerator through a CUDA-compatible driver, runtime and compilation layer, so an engine here is an
-ordinary host ELF executable and the check is the same one `linux-cuda` uses: the direct `DT_NEEDED`
-dependencies, read from the program headers without executing the candidate. A library is named by its file name
-up to `.so`.
+No built-in reference: a task names its own validated reference command. The PPU SDK presents the accelerator
+through a CUDA-compatible driver, runtime and compilation layer, so an engine here is an ordinary host ELF
+executable and the check is the same one `linux-cuda` uses: the direct `DT_NEEDED` dependencies, read from the
+program headers without executing the candidate. A library is named by its file name up to `.so`.
+
+Observed on a PPU-ZW810E with the SDK's `nvcc` 12.8: native engines written in CUDA C++ and built with
+`-cudart static` link only `libstdc++`, `libgcc_s` and `libc`, pass this check, and run in the clean engine
+environment (no library path, no SDK variables); the statically linked runtime finds the driver itself.
 
 The SDK ships numerical libraries of its own next to that layer, twice over: under PPU names (`libacblas`,
 `libacblasLt`, `libacdnn` and the rest of the `libac*` family: GEMM, convolution, FFT, solvers, random numbers)
@@ -186,7 +189,7 @@ The allowlist is deliberately narrower than the SDK's library directory would su
 on the device shows the engine links it directly and it passes the three questions above, not before. A missing name
 fails the build with that name, which is the safe direction. Two consequences of that rule as it stands: only
 `libnvrtc` is listed, not `libnvrtc-builtins`, which an engine does not link directly; and the PPU collectives
-library (`libpccl`) is absent, because this prerequisite slice has no multi-device evidence — see "Open questions".
+library (`libpccl`) is absent, because PPU support has no multi-device evidence yet — see "Open questions".
 
 ## Code compiled into the executable
 

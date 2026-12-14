@@ -1,6 +1,9 @@
 """Alibaba PPU accelerators on Linux, through the PPU SDK's CUDA-compatible layer.
 
-Prerequisite support only: no built-in reference, no model or device performance claim.
+Native engines (`[engine] native = true`) are checked here; there is no built-in reference, so a task names its
+own validated `[reference] command`. The SDK's `nvcc` compiles CUDA source into an ordinary host ELF executable;
+with its runtime linked statically (`-cudart static`), such an engine needs only the C and C++ runtimes and runs
+in the clean environment `engine_environment()` gives it, with no library path and no SDK variables.
 
 A PPU host also answers `nvidia-smi` (the SDK installs its telemetry tool under that name), so
 `linux_cuda.supported()` is true here too and claims the machine; its telemetry query then fails, because the
@@ -181,7 +184,9 @@ def checks(facts: dict) -> tuple[list[str], list[str]]:
         problems.append("nvcc is not on PATH: the PPU SDK's CUDA-compatible toolchain is required.")
     if not facts['toolchain']['cxx']:
         problems.append('A native C++ compiler is not on PATH.')
-    notes = ['PPU prerequisite support has no built-in reference: use an externally validated reference.command.',
+    notes = ['PPU support has no built-in reference: use an externally validated reference.command.',
+             'Native engines are checked against the PPU allowlist (docs/libraries.md): the SDK\'s driver, runtime '
+             'and compilation layer, none of its numerical libraries.',
              'Both arms receive the same selected device UUIDs; the reference command must implement the declared '
              'TP degree.',
              'An engine links the SDK through its CUDA-compatible layer; the loader must already resolve those '

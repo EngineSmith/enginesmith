@@ -213,6 +213,31 @@ def test_a_native_engine_may_link_only_the_sdk_runtime_layer(node, tmp_path):
         assert problem and library in problem, library
 
 
+def test_a_native_engine_built_on_the_device_passes_the_check(node, tmp_path):
+    # The direct dependencies of the CUDA C++ engines an EngineSmith run built on a PPU-ZW810E with the SDK's nvcc
+    # 12.8 and -cudart static: the runtime is inside the executable and finds the driver itself.
+    engine = tmp_path / 'engine'
+    engine.write_bytes(elf(['libstdc++.so.6', 'libgcc_s.so.1', 'libc.so.6']))
+    assert ppu.native_problem(engine) is None
+    # The same engine linked against the SDK's GEMM under either name is not native.
+    for library in ('libcublas.so.12', 'libacblas.so'):
+        engine.write_bytes(elf(['libstdc++.so.6', 'libgcc_s.so.1', 'libc.so.6', library]))
+        assert library in ppu.native_problem(engine)
+
+
+def test_a_native_task_is_briefed_with_the_ppu_allowlist(node, model_dir, monkeypatch):
+    from enginesmith import brief
+    from enginesmith.task import load_task
+    monkeypatch.setenv('CLAUDECODE', '1')
+    monkeypatch.setattr(brief, 'current', lambda: ppu)
+    path = node / 'task.toml'
+    path.write_text(f'name = "m"\n[model]\npath = "{model_dir.name}"\n[reference]\ncommand = ["reference"]\n'
+                    '[engine]\nnative = true\n')
+    text = brief.contract(load_task(path), 'generate', 'an empty project')
+    assert f'(here: {", ".join(sorted(ppu.ALLOWED, key=str.lower))})' in text
+    assert 'libacblas,' not in text and 'libcublas,' not in text
+
+
 @pytest.mark.parametrize('data', [b'#!/bin/sh\nexec python3 engine.py\n', b'\x7fELF', elf(machine=183),
                                   elf(kind=1), elf(entry=0), elf(['libc.so.6'], terminate=False), elf()[:500]])
 def test_scripts_wrappers_and_malformed_executables_are_refused(node, tmp_path, data):
@@ -227,6 +252,7 @@ def test_the_module_keeps_the_platform_contract(node):
     assert isinstance(ppu.ALLOWED, set) and 'libacblas' not in ppu.ALLOWED and 'libcudart' in ppu.ALLOWED
     _, notes = ppu.checks(ppu.machine())
     assert any('no built-in reference' in note for note in notes)
+    assert any('Native engines' in note and 'docs/libraries.md' in note for note in notes)
     assert any('CPU tests' in note for note in notes)
 
 
