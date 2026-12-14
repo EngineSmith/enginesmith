@@ -220,8 +220,9 @@ RUN/
 The run records its evolution as it goes, with nothing to switch on: after every round `report.json` (`history`,
 `milestones`) and `history.csv` hold one row per decided round and one for the held-out final, with the minutes since
 the start, the decision and its reason, the score and segment speedups, the incumbent's score, what the agent reported
-about itself (model, input, output and cache tokens, cost; None when it reports nothing), the dev-evals it ran, the
-engine's size in lines and the lines changed, and for every prompt length the speedups, the engine's and the
+about itself (model, input, output and cache tokens, and the cost it estimates, for Claude Code the largest
+`total_cost_usd` of each session; None when it reports nothing), the dev-evals it ran, the engine's size in lines and
+the lines changed, and for every prompt length the speedups, the engine's and the
 reference's time to first token and prefill and decode tokens per second (medians over the paired rounds). The run
 also records the agent CLI's version and digests of the skill and the model card. `enginesmith share` puts the same
 data in the package and its README.

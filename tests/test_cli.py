@@ -105,6 +105,52 @@ def test_each_agent_s_usage_format_is_read(tmp_path, monkeypatch):
     assert set(usage(tmp_path / 'missing.log').values()) == {None}
 
 
+def test_claude_code_s_cost_is_counted_once_per_session(tmp_path):
+    """Claude Code's total_cost_usd is the session's cost so far: a session that goes on after a result (a background
+    task finishing) reports a larger total in each later result, and a resumed session counts its earlier spend. Each
+    result's usage counts only the turns since the previous result. Synthetic events."""
+    from enginesmith.agents import usage
+
+    def init(session):
+        return {'type': 'system', 'subtype': 'init', 'model': 'claude-x', 'session_id': session}
+
+    def result(session, cost, output_tokens=100, **extra):
+        event = {'type': 'result', 'subtype': 'success', 'usage': {
+            'input_tokens': 10, 'output_tokens': output_tokens, 'cache_read_input_tokens': 1000,
+            'cache_creation_input_tokens': 1}, **extra}
+        if session:
+            event['session_id'] = session
+        if cost is not None:
+            event['total_cost_usd'] = cost
+        return event
+
+    def recorded(*events):
+        log = tmp_path / 'session.log'
+        log.write_text(''.join(json.dumps(e) + '\n' for e in events))
+        return usage(log)
+
+    # One session, three results (two background tasks finished after the first): the last total, not the 6.00 sum.
+    running = [init('s1'), result('s1', 1.00), result('s1', 2.00), result('s1', 3.00)]
+    got = recorded(*running)
+    assert got['cost_usd'] == 3.00
+    assert (got['input_tokens'], got['output_tokens'], got['cache_read_tokens'], got['cache_write_tokens']) == \
+        (30, 300, 3000, 3)
+    # A result without a session id belongs to the init event's session.
+    assert recorded(init('s1'), result(None, 1.00), result(None, 2.50))['cost_usd'] == 2.50
+    # A result without a cost changes nothing; its tokens still count.
+    got = recorded(init('s1'), result('s1', 1.00), result('s1', None, output_tokens=5), result('s1', 2.00))
+    assert (got['cost_usd'], got['output_tokens']) == (2.00, 205)
+    # A crash's error result may carry a zero cost: the session keeps its largest total.
+    assert recorded(*running, result('s1', 0, subtype='error_during_execution', is_error=True))['cost_usd'] == 3.00
+    # A resumed session (same id, a new init) reports a total that includes the earlier spend.
+    assert recorded(*running, init('s1'), result('s1', 3.40))['cost_usd'] == 3.40
+    # Two sessions in one log: their totals add.
+    assert recorded(*running, init('s2'), result('s2', 1.25))['cost_usd'] == 4.25
+    # An interrupted session with no result reports no cost, as before.
+    got = recorded(init('s1'), {'type': 'assistant', 'message': {'content': []}})
+    assert (got['model'], got['cost_usd'], got['output_tokens']) == ('claude-x', None, None)
+
+
 def test_sessions_do_not_inherit_the_parent_agent_s_session(monkeypatch, tmp_path):
     from enginesmith.agents import environment
     monkeypatch.setenv('CLAUDECODE', '1')

@@ -166,11 +166,16 @@ def usage(log: Path) -> dict:
     """What the session's agent reported about itself: the model, the reasoning effort, the tokens (input excludes
     cache reads) and the cost. A value the agent does not report is None. Read from the JSON output: Pi (each
     assistant message_end, with the model and thinking level), DeepSeek Harness (each step_end status; no model or
-    effort), Claude Code (the init event's model and session; the result event's totals) and Codex (each
-    turn.completed). Claude Code's effort and Codex's model and effort come from the agent's own session file, which
-    the output names. Kimi Code's output is not parsed."""
+    effort), Claude Code (the init event's model and session; each result event's tokens, and each session's largest
+    total_cost_usd) and Codex (each turn.completed). Claude Code's effort and Codex's model and effort come from the
+    agent's own session file, which the output names. Kimi Code's output is not parsed."""
     totals, found, model, effort = dict.fromkeys(USAGE_KEYS, 0), set(), None, None
     claude_session = codex_thread = None
+    # Claude Code's total_cost_usd is its estimate of the session's cost so far: a session that goes on after a result
+    # (a background task finishing) reports a larger one in each later result, and a resumed session counts its
+    # earlier spend. Each result's usage counts only the turns since the previous result. So keep the largest cost
+    # per session (a crash's error result may carry zero) and add the sessions.
+    claude_costs = {}
 
     def add(key, value):
         if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -211,7 +216,10 @@ def usage(log: Path) -> dict:
                     add('output_tokens', u.get('output_tokens'))
                     add('cache_read_tokens', u.get('cache_read_input_tokens'))
                     add('cache_write_tokens', u.get('cache_creation_input_tokens'))
-                    add('cost_usd', event.get('total_cost_usd'))
+                    cost = event.get('total_cost_usd')
+                    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+                        key = event.get('session_id') or claude_session
+                        claude_costs[key] = max(cost, claude_costs.get(key, cost))
                 elif kind == 'thread.started':
                     codex_thread = event.get('thread_id') or codex_thread
                 elif kind == 'turn.completed':
@@ -222,6 +230,8 @@ def usage(log: Path) -> dict:
                     add('output_tokens', u.get('output_tokens'))
     except OSError:
         pass
+    for cost in claude_costs.values():
+        add('cost_usd', cost)
     if isinstance(codex_thread, str):
         turn = _codex_turn(codex_thread)
         model, effort = turn.get('model') or model, turn.get('effort') or effort
