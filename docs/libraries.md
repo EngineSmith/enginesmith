@@ -153,6 +153,44 @@ PyTorch, vLLM and other numerical or inference libraries are outside this allowl
 An engine may adapt licensed kernel source and compile it into its own executable.
 FP8 and FP4 format support must be checked on the actual architecture and toolkit.
 
+## Alibaba PPU (`linux-ppu`)
+
+No built-in reference: a task names its own validated reference command. The PPU SDK presents the accelerator
+through a CUDA-compatible driver, runtime and compilation layer, so an engine here is an ordinary host ELF
+executable and the check is the same one `linux-cuda` uses: the direct `DT_NEEDED` dependencies, read from the
+program headers without executing the candidate. A library is named by its file name up to `.so`.
+
+Observed on a PPU-ZW810E with the SDK's `nvcc` 12.8: native engines written in CUDA C++ and built with
+`-cudart static` link only `libstdc++`, `libgcc_s` and `libc`, pass this check, and run in the clean engine
+environment (no library path, no SDK variables); the statically linked runtime finds the driver itself.
+
+The SDK ships numerical libraries of its own next to that layer, twice over: under PPU names (`libacblas`,
+`libacblasLt`, `libacdnn` and the rest of the `libac*` family: GEMM, convolution, FFT, solvers, random numbers)
+and, in its CUDA-compatible directory, under CUDA names (`libcublas`, for example). Both sets are outside the
+allowlist, for the reason cuBLAS and cuDNN are outside it on `linux-cuda`: they would compute the model. A CUDA
+name is not a free pass here; what the library does is.
+
+| Allowed | What it does | Why it is allowed |
+|---|---|---|
+| `libc`, `libm`, `libdl`, `libpthread`, `librt`, `libutil`, `libresolv`, `libatomic`, `libgcc_s`, `libstdc++` | the C and C++ runtimes | the operating system |
+| `ld-linux-x86-64`, `ld-linux-aarch64`, `linux-vdso` | the dynamic loader and the kernel's system-call page | they start the program |
+| `libcuda`, `libcudart` | the SDK's driver and runtime layer: device memory, loading the engine's own kernels and launching them | the driver and runtime layer: there is no other way to the device, and it brings no kernels of its own |
+| `libnvrtc` | compiles the engine's own kernel source at run time | the runtime layer: it compiles the engine's kernels and brings none |
+| `libz`, `libnuma`, `libelf` | compression, memory placement and reading ELF files, for the runtime layer | utilities; no arithmetic on the model |
+
+| Refused | What it is | Why |
+|---|---|---|
+| `libacblas`, `libacblasLt`, `libacsolver`, `libacfft`, `libacrand` | the SDK's matrix multiplication, solvers, transforms and random numbers | precompiled numerical kernels |
+| `libacdnn` | the SDK's neural-network kernels | precompiled numerical kernels |
+| `libcublas` and the SDK's other CUDA-named numerical libraries | the same kind of kernels under CUDA names, in the SDK's CUDA-compatible directory | precompiled numerical kernels; the name is not what decides |
+| `libtorch`, `libc10`, `libtriton`, `libvllm`, `libpython` | frameworks, compilers and runtimes | they would compute the model |
+
+The allowlist is deliberately narrower than the SDK's library directory would suggest: a name joins it when a build
+on the device shows the engine links it directly and it passes the three questions above, not before. A missing name
+fails the build with that name, which is the safe direction. Two consequences of that rule as it stands: only
+`libnvrtc` is listed, not `libnvrtc-builtins`, which an engine does not link directly; and the PPU collectives
+library (`libpccl`) is absent, because PPU support has no multi-device evidence yet — see "Open questions".
+
 ## Code compiled into the executable
 
 A library linked statically, a Rust crate or code copied from another project becomes part of the executable and
@@ -176,6 +214,6 @@ refuses. CONTRIBUTING.md has the rest of the interface.
 
 ## Open questions
 
-- **Communication between GPUs** (RCCL on AMD, NCCL on NVIDIA, libnrt's collectives on Trainium). Their collectives compute on the model's activations
+- **Communication between GPUs** (RCCL on AMD, NCCL on NVIDIA, PCCL on PPU, libnrt's collectives on Trainium). Their collectives compute on the model's activations
   (an all-reduce sums them), and specialized communication has room in decode, where the messages are small and can
   be fused with the next step. They are allowed for now, to be decided when an engine needs several GPUs.
